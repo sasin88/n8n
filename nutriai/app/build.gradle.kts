@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
@@ -28,7 +29,7 @@ data class ReleaseKey(
 )
 
 val releaseKey: ReleaseKey? = run {
-    val props = java.util.Properties()
+    val props = Properties()
     val propsFile = rootProject.file("keystore.properties")
     if (propsFile.isFile) propsFile.inputStream().use { props.load(it) }
     fun value(env: String, prop: String): String? =
