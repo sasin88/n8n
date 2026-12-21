@@ -22,7 +22,7 @@ Todas las fases implementadas. **Cómo probarla:** ver [COMO_PROBAR.md](COMO_PRO
 - Unidades imperiales (lb, in): la preferencia existe en el modelo, pero la interfaz usa kg/cm.
 - Textos solo en español (sin archivos de traducción todavía).
 - Pruebas de interfaz en emulador real: hoy se ejecutan con Robolectric.
-- APK firmado con clave propia para Google Play (hoy: clave de prueba).
+- Crear la clave de subida de Google Play (la firma ya está preparada): ver [PUBLICAR_GOOGLE_PLAY.md](PUBLICAR_GOOGLE_PLAY.md).
 
 ## Arquitectura
 
