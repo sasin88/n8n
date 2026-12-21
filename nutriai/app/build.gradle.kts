@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
@@ -15,6 +16,41 @@ val aiBackendUrl: String = (project.findProperty("nutriai.aiBackendUrl") as Stri
     ?: System.getenv("NUTRIAI_AI_BACKEND_URL")
     ?: ""
 
+// Firma de release para Google Play. La clave NUNCA se guarda en el repositorio. Se lee de:
+//  1. variables de entorno NUTRIAI_KEYSTORE_PATH, NUTRIAI_KEYSTORE_PASSWORD, NUTRIAI_KEY_ALIAS,
+//     NUTRIAI_KEY_PASSWORD (las usa GitHub Actions con los secretos del repositorio), o
+//  2. el archivo nutriai/keystore.properties (ignorado por git), para compilar en tu ordenador.
+// Ver PUBLICAR_GOOGLE_PLAY.md.
+data class ReleaseKey(
+    val storePath: String,
+    val storePassword: String,
+    val keyAlias: String,
+    val keyPassword: String,
+)
+
+val releaseKey: ReleaseKey? = run {
+    val props = Properties()
+    val propsFile = rootProject.file("keystore.properties")
+    if (propsFile.isFile) propsFile.inputStream().use { props.load(it) }
+    fun value(env: String, prop: String): String? =
+        System.getenv(env)?.takeIf { it.isNotBlank() } ?: props.getProperty(prop)?.takeIf { it.isNotBlank() }
+    val path = value("NUTRIAI_KEYSTORE_PATH", "storeFile") ?: return@run null
+    ReleaseKey(
+        storePath = rootProject.file(path).absolutePath,
+        storePassword = value("NUTRIAI_KEYSTORE_PASSWORD", "storePassword")
+            ?: error("Falta la contraseña del keystore (NUTRIAI_KEYSTORE_PASSWORD / storePassword)"),
+        keyAlias = value("NUTRIAI_KEY_ALIAS", "keyAlias")
+            ?: error("Falta el alias de la clave (NUTRIAI_KEY_ALIAS / keyAlias)"),
+        keyPassword = value("NUTRIAI_KEY_PASSWORD", "keyPassword")
+            ?: error("Falta la contraseña de la clave (NUTRIAI_KEY_PASSWORD / keyPassword)"),
+    )
+}
+
+// Google Play exige un versionCode mayor en cada subida. Se puede pasar con
+// -Pnutriai.versionCode=2 -Pnutriai.versionName=1.0.1 (lo hace el workflow de Google Play).
+val releaseVersionCode: Int = (project.findProperty("nutriai.versionCode") as String?)?.toInt() ?: 1
+val releaseVersionName: String = (project.findProperty("nutriai.versionName") as String?) ?: "1.0.0"
+
 android {
     namespace = "com.nutriai"
     compileSdk = 35
@@ -23,20 +59,19 @@ android {
         applicationId = "com.nutriai"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = releaseVersionCode
+        versionName = releaseVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "AI_BACKEND_URL", "\"$aiBackendUrl\"")
     }
 
     signingConfigs {
         create("release") {
-            val storePath = System.getenv("NUTRIAI_KEYSTORE_PATH")
-            if (storePath != null) {
-                storeFile = file(storePath)
-                storePassword = System.getenv("NUTRIAI_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("NUTRIAI_KEY_ALIAS")
-                keyPassword = System.getenv("NUTRIAI_KEY_PASSWORD")
+            if (releaseKey != null) {
+                storeFile = file(releaseKey.storePath)
+                storePassword = releaseKey.storePassword
+                keyAlias = releaseKey.keyAlias
+                keyPassword = releaseKey.keyPassword
             }
         }
     }
@@ -46,8 +81,9 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Sin keystore propio se firma con la clave de depuración: sirve para probar, no para publicar.
-            signingConfig = if (System.getenv("NUTRIAI_KEYSTORE_PATH") != null) {
+            // Sin clave propia se firma con la clave de depuración: sirve para probar, no para publicar.
+            // El paquete para Google Play (bundleRelease) exige la clave propia: ver más abajo.
+            signingConfig = if (releaseKey != null) {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")
@@ -73,6 +109,17 @@ android {
         // Esquemas de Room exportados, usados por las pruebas de migración (Robolectric lee los
         // assets de la variante debug). No se incluyen en el APK de release.
         getByName("debug").assets.srcDir("$projectDir/schemas")
+    }
+}
+
+// Nunca generar un paquete para Google Play firmado con la clave de depuración.
+gradle.taskGraph.whenReady {
+    val wantsPlayBundle = allTasks.any { it.project == project && it.name == "bundleRelease" }
+    if (wantsPlayBundle && releaseKey == null) {
+        throw GradleException(
+            "bundleRelease necesita la clave de subida de Google Play. Configura keystore.properties " +
+                "o las variables NUTRIAI_KEYSTORE_*. Ver PUBLICAR_GOOGLE_PLAY.md.",
+        )
     }
 }
 
